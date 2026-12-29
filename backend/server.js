@@ -1,83 +1,46 @@
 import 'dotenv/config';
-import express from 'express';
-import http from 'http';
-import cors from 'cors';
-import multer from 'multer';
-import { Server } from 'socket.io';
-import connectDB from './config/db.js';
-import authRoutes from './routes/auth.js';
-import documentRoutes from './routes/documents.js';
-import Document from './models/Document.js';
+import { loadConfig } from './config/env.js';
+import { connectDB, disconnectDB } from './config/db.js';
+import { createRealtimeHttpServer } from './app.js';
 
-const app = express();
-const server = http.createServer(app);
-const PORT = process.env.PORT || 5000;
-connectDB();
+async function main() {
+  const config = loadConfig(process.env);
+  await connectDB(config.mongoUri, config.mongoDbName);
+  console.log('MongoDB connected.');
 
-// Multer setup for handling form-data (if needed)
-const upload = multer();
-app.use(upload.none()); // Parse form data without files
+  const { httpServer, close } = createRealtimeHttpServer(config);
 
-// CORS setup for allowing frontend requests
-app.use(cors({
-    origin: 'http://localhost:3000', // Your frontend URL
-    methods: ['GET', 'POST', 'PUT', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization']
-}));
-
-// Middleware for parsing JSON
-app.use(express.json());
-
-// Socket.IO setup for real-time collaboration
-const io = new Server(server, {
-    cors: {
-        origin: 'http://localhost:3000',
-        methods: ['GET', 'POST']
+  httpServer.listen(config.port, config.host, () => {
+    console.log(`Collab Rooms backend listening on http://${config.host}:${config.port}`);
+    if (config.publicBaseUrl) {
+      console.log(`Public base URL: ${config.publicBaseUrl}`);
     }
-});
+    if (config.allowedOrigins.length > 0) {
+      console.log(`Allowed origins: ${config.allowedOrigins.join(', ')}`);
+    }
+  });
 
-io.on('connection', (socket) => {
-    console.log('New WebSocket connection:', socket.id);
+  let shuttingDown = false;
+  const shutdown = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}, flushing collaborative rooms and shutting down...`);
+    try {
+      await close();
+      await disconnectDB();
+      console.log('Shutdown complete.');
+      process.exit(0);
+    } catch (error) {
+      console.error('Error during shutdown:', error);
+      process.exit(1);
+    }
+  };
 
-    socket.on('joinDocument', (documentId) => {
-        // console.log(`Socket ${socket.id} joined document ${documentId}`);
-        socket.join(documentId);
-        Document.findById(documentId)
-            .then(doc => {
-                // console.log('Sending document data to client:', doc);
-                socket.emit('receiveUpdate', doc);
-            })
-            .catch(err => console.error('Error fetching document:', err));
-    });
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
 
-    socket.on('documentUpdate', async ({ documentId, title, content, comment }) => {
-        console.log(`Document update for ${documentId}:`, { title, content, comment });
-
-        try {
-            const updatedDocument = await Document.findByIdAndUpdate(documentId, { title, content, comment }, { new: true });
-            // console.log('Updated document:', updatedDocument);
-            socket.to(documentId).emit('receiveUpdate', updatedDocument);
-        } catch (err) {
-            console.error('Failed to update document:', err);
-        }
-    });
-
-    socket.on('disconnect', () => {
-        // console.log(`Socket ${socket.id} disconnected`);
-    });
-});
-
-
-// Basic route
-app.get("/", (req, res) => {
-    res.send("API is running");
-});
-
-// Routes for authentication and documents
-app.use('/api/auth', authRoutes);
-app.use('/api/documents', documentRoutes);
-
-// Start the server
-server.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+main().catch((error) => {
+  console.error('Failed to start server:', error.message);
+  process.exit(1);
 });
