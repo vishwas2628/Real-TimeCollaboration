@@ -75,6 +75,7 @@ function attachApiMiddleware(app, config, { useVite }) {
     createRoomsRouter({
       publicBaseUrl: config.publicBaseUrl,
       createRoomRateLimit: config.createRoomRateLimit,
+      maxRoomBytes: config.maxRoomBytes,
     })
   );
 

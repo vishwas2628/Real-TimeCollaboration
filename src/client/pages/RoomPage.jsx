@@ -56,6 +56,7 @@ export function RoomPage() {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [creatingAnother, setCreatingAnother] = useState(false);
+  const [createError, setCreateError] = useState('');
 
   const handleRemoteContentDelta = useCallback((delta, newLength) => {
     const el = textareaRef.current;
@@ -85,6 +86,8 @@ export function RoomPage() {
     title,
     connectionStatus,
     isSynced,
+    saveStatus,
+    saveInfo,
     peers,
     identity,
     updateContent,
@@ -127,10 +130,13 @@ export function RoomPage() {
 
   const handleNewRoom = async () => {
     if (creatingAnother) return;
+    setCreateError('');
     setCreatingAnother(true);
     try {
       const room = await createRoom();
       navigate(`/room/${room.roomId}`, { state: { serverUrl: room.url } });
+    } catch (err) {
+      setCreateError(err?.message || 'Could not create a new room right now. Please try again.');
     } finally {
       setCreatingAnother(false);
     }
@@ -198,6 +204,11 @@ export function RoomPage() {
               Back home
             </Link>
           </div>
+          {createError && (
+            <div className="inline-alert inline-alert--error state-card__error" role="alert">
+              {createError}
+            </div>
+          )}
         </div>
       </main>
     );
@@ -225,7 +236,12 @@ export function RoomPage() {
         </div>
 
         <div className="editor-topbar__right">
-          <StatusPill status={connectionStatus} isSynced={isSynced} />
+          <StatusPill
+            status={connectionStatus}
+            isSynced={isSynced}
+            saveStatus={saveStatus}
+            saveReason={saveInfo?.reason}
+          />
           <PresenceBar peers={peers} />
 
           <button
@@ -260,6 +276,26 @@ export function RoomPage() {
           </button>
         </div>
       </header>
+
+      {saveStatus === 'error' && (
+        <div className="editor-banner editor-banner--save-error" role="alert">
+          {saveInfo?.message || 'Changes could not be saved. Download a .txt copy to avoid losing your work.'}
+        </div>
+      )}
+
+      {createError && (
+        <div className="editor-banner editor-banner--dismissible" role="alert">
+          <span>{createError}</span>
+          <button
+            type="button"
+            className="editor-banner__dismiss"
+            onClick={() => setCreateError('')}
+            aria-label="Dismiss error"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {copyError && (
         <div className="editor-banner" role="alert">

@@ -79,9 +79,30 @@ function rejectUpgrade(socket, statusCode, message) {
   socket.destroy();
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function buildSaveStatusPayload(state) {
+  return JSON.stringify({
+    type: 'save-status',
+    ...state,
+  });
+}
+
 export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = true } = {}) {
   const wsPath = '/ws';
   const maxPayload = Math.max(config.maxRoomBytes + 64 * 1024, 1024 * 1024);
+  const saveStatusByRoom = new Map();
+
+  function setAndBroadcastSaveStatus(documentName, document, nextState) {
+    saveStatusByRoom.set(documentName, nextState);
+    if (document) {
+      document.broadcastStateless(buildSaveStatusPayload(nextState));
+    }
+  }
 
   const hocuspocus = new Hocuspocus({
     name: 'collab-rooms',
@@ -112,15 +133,69 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
         throw createAuthError('Invalid room ID format.', 'invalid-room-id');
       }
 
-      const room = await Room.findOne({ roomId: documentName }, { yjsState: 1 });
+      const room = await Room.findOne({ roomId: documentName }, { yjsState: 1, updatedAt: 1 });
       if (!room) {
         throw createAuthError('Room not found.', 'room-not-found');
       }
 
       const bytes = extractBinaryBytes(room.yjsState);
+      const loadedBytes = bytes ? bytes.byteLength : 0;
       if (bytes && bytes.byteLength > 0) {
         Y.applyUpdate(document, bytes);
       }
+
+      const savedAt = room.updatedAt ? new Date(room.updatedAt).toISOString() : null;
+      if (loadedBytes > config.maxRoomBytes) {
+        saveStatusByRoom.set(documentName, {
+          status: 'error',
+          reason: 'room-size-limit',
+          message: `Room exceeds the ${formatBytes(config.maxRoomBytes)} save limit (${formatBytes(loadedBytes)}). Changes cannot be saved until you shorten the text.`,
+          currentBytes: loadedBytes,
+          maxRoomBytes: config.maxRoomBytes,
+          savedBytes: loadedBytes,
+          savedAt,
+        });
+      } else {
+        saveStatusByRoom.set(documentName, {
+          status: 'saved',
+          reason: null,
+          message: null,
+          currentBytes: loadedBytes,
+          maxRoomBytes: config.maxRoomBytes,
+          savedBytes: loadedBytes,
+          savedAt,
+        });
+      }
+    },
+
+    async connected({ documentName, connection }) {
+      const state = saveStatusByRoom.get(documentName) || {
+        status: 'saved',
+        reason: null,
+        message: null,
+        currentBytes: 0,
+        maxRoomBytes: config.maxRoomBytes,
+        savedBytes: 0,
+        savedAt: null,
+      };
+      connection.sendStateless(buildSaveStatusPayload(state));
+    },
+
+    async onChange({ documentName, document }) {
+      const current = saveStatusByRoom.get(documentName);
+      // Keep error state visible until a subsequent MongoDB save actually succeeds.
+      if (current?.status === 'error' || current?.status === 'saving') {
+        return;
+      }
+      setAndBroadcastSaveStatus(documentName, document, {
+        status: 'saving',
+        reason: null,
+        message: null,
+        currentBytes: current?.currentBytes ?? 0,
+        maxRoomBytes: config.maxRoomBytes,
+        savedBytes: current?.savedBytes ?? 0,
+        savedAt: current?.savedAt ?? null,
+      });
     },
 
     async onStoreDocument({ documentName, document }) {
@@ -128,23 +203,62 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
         throw createAuthError('Invalid room ID format.', 'invalid-room-id');
       }
 
+      const previous = saveStatusByRoom.get(documentName);
       const state = Buffer.from(Y.encodeStateAsUpdate(document));
+
       if (state.byteLength > config.maxRoomBytes) {
+        const message = `Room exceeds the ${formatBytes(config.maxRoomBytes)} save limit (${formatBytes(state.byteLength)}). Latest changes are NOT saved and will be lost if the server restarts. Remove text or download a .txt copy.`;
+        setAndBroadcastSaveStatus(documentName, document, {
+          status: 'error',
+          reason: 'room-size-limit',
+          message,
+          currentBytes: state.byteLength,
+          maxRoomBytes: config.maxRoomBytes,
+          savedBytes: previous?.savedBytes ?? 0,
+          savedAt: previous?.savedAt ?? null,
+        });
         throw new Error(`Room exceeds maximum allowed size (${config.maxRoomBytes} bytes).`);
       }
 
       const title = sanitizeRoomTitle(document.getText('title').toString());
-      await Room.updateOne(
-        { roomId: documentName },
-        {
-          $set: {
-            yjsState: state,
-            title,
-            byteSize: state.byteLength,
+      try {
+        await Room.updateOne(
+          { roomId: documentName },
+          {
+            $set: {
+              yjsState: state,
+              title,
+              byteSize: state.byteLength,
+            },
           },
-        },
-        { upsert: false }
-      );
+          { upsert: false }
+        );
+      } catch (error) {
+        setAndBroadcastSaveStatus(documentName, document, {
+          status: 'error',
+          reason: 'storage-error',
+          message: 'Changes could not be saved to MongoDB right now. Download a .txt copy to avoid losing your work.',
+          currentBytes: state.byteLength,
+          maxRoomBytes: config.maxRoomBytes,
+          savedBytes: previous?.savedBytes ?? 0,
+          savedAt: previous?.savedAt ?? null,
+        });
+        throw error;
+      }
+
+      setAndBroadcastSaveStatus(documentName, document, {
+        status: 'saved',
+        reason: null,
+        message: null,
+        currentBytes: state.byteLength,
+        maxRoomBytes: config.maxRoomBytes,
+        savedBytes: state.byteLength,
+        savedAt: new Date().toISOString(),
+      });
+    },
+
+    async afterUnloadDocument({ documentName }) {
+      saveStatusByRoom.delete(documentName);
     },
 
     async beforeHandleMessage({ documentName, update }) {

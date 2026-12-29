@@ -37,6 +37,8 @@ export function useRoomCollaboration(roomId, { onRemoteContentDelta } = {}) {
   const [title, setTitle] = useState('');
   const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [isSynced, setIsSynced] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('saved'); // saved | saving | error
+  const [saveInfo, setSaveInfo] = useState(null);
   const [peers, setPeers] = useState([]);
   const [identity, setIdentity] = useState(() => loadIdentity());
 
@@ -60,6 +62,8 @@ export function useRoomCollaboration(roomId, { onRemoteContentDelta } = {}) {
     setTitle('');
     setPeers([]);
     setIsSynced(false);
+    setSaveStatus('saved');
+    setSaveInfo(null);
     setConnectionStatus('connecting');
 
     if (!isValidRoomId(roomId)) {
@@ -108,6 +112,26 @@ export function useRoomCollaboration(roomId, { onRemoteContentDelta } = {}) {
           },
           onSynced: ({ state }) => {
             if (!cancelled) setIsSynced(Boolean(state));
+          },
+          onStateless: ({ payload }) => {
+            if (cancelled || typeof payload !== 'string') return;
+            try {
+              const message = JSON.parse(payload);
+              if (message?.type !== 'save-status') return;
+              if (message.status === 'saved' || message.status === 'saving' || message.status === 'error') {
+                setSaveStatus(message.status);
+                setSaveInfo({
+                  reason: message.reason || null,
+                  message: message.message || null,
+                  currentBytes: typeof message.currentBytes === 'number' ? message.currentBytes : null,
+                  maxRoomBytes: typeof message.maxRoomBytes === 'number' ? message.maxRoomBytes : null,
+                  savedBytes: typeof message.savedBytes === 'number' ? message.savedBytes : null,
+                  savedAt: message.savedAt || null,
+                });
+              }
+            } catch {
+              // Ignore unrelated or malformed stateless payloads.
+            }
           },
           onAuthenticationFailed: ({ reason }) => {
             if (cancelled) return;
@@ -163,14 +187,20 @@ export function useRoomCollaboration(roomId, { onRemoteContentDelta } = {}) {
   const updateContent = useCallback((nextValue) => {
     const yContent = yContentRef.current;
     if (!yContent) return;
-    applyTextDiffToYText(yContent, nextValue, LOCAL_EDIT_ORIGIN);
+    const changed = applyTextDiffToYText(yContent, nextValue, LOCAL_EDIT_ORIGIN);
+    if (changed) {
+      setSaveStatus((prev) => (prev === 'error' ? 'error' : 'saving'));
+    }
   }, []);
 
   const updateTitle = useCallback((nextValue) => {
     const yTitle = yTitleRef.current;
     if (!yTitle) return;
     const bounded = nextValue.replace(/[\r\n]/g, ' ').slice(0, 120);
-    applyTextDiffToYText(yTitle, bounded, LOCAL_EDIT_ORIGIN);
+    const changed = applyTextDiffToYText(yTitle, bounded, LOCAL_EDIT_ORIGIN);
+    if (changed) {
+      setSaveStatus((prev) => (prev === 'error' ? 'error' : 'saving'));
+    }
   }, []);
 
   const updateDisplayName = useCallback((rawName) => {
@@ -193,6 +223,8 @@ export function useRoomCollaboration(roomId, { onRemoteContentDelta } = {}) {
     title,
     connectionStatus,
     isSynced,
+    saveStatus,
+    saveInfo,
     peers,
     identity,
     updateContent,

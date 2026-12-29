@@ -1,18 +1,26 @@
 import React from 'react';
 
-export function StatusPill({ status, isSynced }) {
+export function StatusPill({ status, isSynced, saveStatus = 'saved', saveReason = null }) {
   let variant = 'connecting';
   let label = 'Connecting…';
 
   if (status === 'connected' && isSynced) {
-    variant = 'synced';
-    label = 'Live · Synced';
+    if (saveStatus === 'error') {
+      variant = 'offline';
+      label = saveReason === 'room-size-limit' ? 'Not saved · Too large' : 'Not saved';
+    } else if (saveStatus === 'saving') {
+      variant = 'syncing';
+      label = 'Saving…';
+    } else {
+      variant = 'synced';
+      label = 'Live · Saved';
+    }
   } else if (status === 'connected' && !isSynced) {
     variant = 'syncing';
     label = 'Syncing…';
   } else if (status === 'disconnected') {
     variant = 'offline';
-    label = 'Reconnecting…';
+    label = saveStatus === 'error' ? 'Offline · Not saved' : 'Reconnecting…';
   }
 
   return (

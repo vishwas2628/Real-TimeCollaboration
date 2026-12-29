@@ -12,11 +12,12 @@ import {
 
 const MAX_ID_COLLISION_RETRIES = 3;
 
-function serializeRoom(room, publicBaseUrl) {
+function serializeRoom(room, publicBaseUrl, maxRoomBytes) {
   return {
     roomId: room.roomId,
     title: room.title,
     url: buildRoomUrl(room.roomId, publicBaseUrl),
+    maxRoomBytes,
     createdAt: room.createdAt,
     updatedAt: room.updatedAt,
   };
@@ -35,7 +36,7 @@ export function createInitialYjsState(initialTitle = '') {
   }
 }
 
-export function createRoomsRouter({ publicBaseUrl, createRoomRateLimit = 30 }) {
+export function createRoomsRouter({ publicBaseUrl, createRoomRateLimit = 30, maxRoomBytes }) {
   const router = express.Router();
 
   // Never cache bearer-capability room metadata responses.
@@ -88,7 +89,7 @@ export function createRoomsRouter({ publicBaseUrl, createRoomRateLimit = 30 }) {
         }
       }
 
-      return res.status(201).json(serializeRoom(room, publicBaseUrl));
+      return res.status(201).json(serializeRoom(room, publicBaseUrl, maxRoomBytes));
     } catch (error) {
       return next(error);
     }
@@ -112,7 +113,7 @@ export function createRoomsRouter({ publicBaseUrl, createRoomRateLimit = 30 }) {
         return res.status(404).json({ error: 'Room not found.' });
       }
 
-      return res.status(200).json(serializeRoom(room, publicBaseUrl));
+      return res.status(200).json(serializeRoom(room, publicBaseUrl, maxRoomBytes));
     } catch (error) {
       return next(error);
     }

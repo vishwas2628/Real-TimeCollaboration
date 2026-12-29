@@ -61,6 +61,7 @@ function openProvider({ wsUrl, roomId, token = roomId }) {
   let authFailedReason = null;
   let synced = false;
   let status = 'connecting';
+  const saveStatuses = [];
 
   const provider = new HocuspocusProvider({
     url: wsUrl,
@@ -73,6 +74,16 @@ function openProvider({ wsUrl, roomId, token = roomId }) {
     onStatus: ({ status: next }) => {
       status = next;
     },
+    onStateless: ({ payload }) => {
+      try {
+        const parsed = JSON.parse(payload);
+        if (parsed?.type === 'save-status') {
+          saveStatuses.push(parsed);
+        }
+      } catch {
+        // Ignore unrelated payloads.
+      }
+    },
     onAuthenticationFailed: ({ reason }) => {
       authFailedReason = reason;
     },
@@ -81,6 +92,10 @@ function openProvider({ wsUrl, roomId, token = roomId }) {
   return {
     doc,
     provider,
+    saveStatuses,
+    get lastSaveStatus() {
+      return saveStatuses.at(-1) || null;
+    },
     get authFailedReason() {
       return authFailedReason;
     },
@@ -302,6 +317,110 @@ test('Simultaneous editors merge concurrently, reconnect catches up, and state s
         clientC.doc.getText('content').toString() === '[A] Hello world! [B]\nAfter disconnect.' &&
         clientC.doc.getText('title').toString() === 'Merged Title',
       { label: 'persistence after full server restart' }
+    );
+  } finally {
+    clientC.destroy();
+    await server.close();
+  }
+});
+
+test('Cumulative edits exceeding MAX_ROOM_BYTES report error status, protect last saved state on restart, and recover when trimmed', async () => {
+  const config = createConfig({ MAX_ROOM_BYTES: '256' });
+  let server = await startTestServer(config);
+
+  const createRes = await fetch(`${server.baseUrl}/api/rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Limit Test' }),
+  });
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  assert.equal(created.maxRoomBytes, 256);
+  const { roomId } = created;
+
+  const clientA = openProvider({ wsUrl: server.wsUrl, roomId });
+  await waitFor(
+    () => clientA.synced && clientA.lastSaveStatus?.status === 'saved',
+    { label: 'client A initial saved status' }
+  );
+  const initialSavedCount = clientA.saveStatuses.filter((s) => s.status === 'saved').length;
+  const initialSavedBytes = clientA.lastSaveStatus.savedBytes;
+
+  // Persist a valid baseline edit well under the 256-byte limit.
+  const baseline = 'Saved baseline text.';
+  clientA.doc.getText('content').insert(0, baseline);
+  await waitFor(
+    () =>
+      clientA.saveStatuses.filter((s) => s.status === 'saved').length > initialSavedCount &&
+      clientA.lastSaveStatus?.status === 'saved' &&
+      clientA.lastSaveStatus.savedBytes > initialSavedBytes,
+    { label: 'baseline persisted' }
+  );
+
+  const baselineSavedCount = clientA.saveStatuses.filter((s) => s.status === 'saved').length;
+
+  // Apply multiple small edits (each well under 256 bytes) that cumulatively exceed MAX_ROOM_BYTES.
+  const chunk = '1234567890abcdefghij'; // 20 bytes per edit
+  for (let i = 0; i < 16; i += 1) {
+    clientA.doc.getText('content').insert(clientA.doc.getText('content').length, chunk);
+  }
+
+  await waitFor(
+    () => clientA.lastSaveStatus?.status === 'error' && clientA.lastSaveStatus?.reason === 'room-size-limit',
+    { label: 'client A receives room-size-limit save error' }
+  );
+  assert.ok(clientA.lastSaveStatus.currentBytes > 256);
+  assert.equal(clientA.lastSaveStatus.maxRoomBytes, 256);
+  assert.match(clientA.lastSaveStatus.message, /NOT saved/i);
+  assert.equal(
+    clientA.saveStatuses.filter((s) => s.status === 'saved').length,
+    baselineSavedCount,
+    'server must not report saved after exceeding MAX_ROOM_BYTES'
+  );
+
+  // A second tab joining the oversized room must also immediately see the save error.
+  const clientB = openProvider({ wsUrl: server.wsUrl, roomId });
+  await waitFor(
+    () => clientB.synced && clientB.lastSaveStatus?.status === 'error',
+    { label: 'client B receives room-size-limit error on join' }
+  );
+  assert.equal(clientB.lastSaveStatus.reason, 'room-size-limit');
+
+  // Shut down and restart server while oversized: MongoDB must still hold only the last saved baseline.
+  clientA.destroy();
+  clientB.destroy();
+  await server.close();
+
+  const storedAfterRestart = await Room.findOne({ roomId });
+  assert.ok(storedAfterRestart.yjsState.byteLength <= 256);
+  const checkDoc = new Y.Doc();
+  Y.applyUpdate(checkDoc, new Uint8Array(storedAfterRestart.yjsState));
+  assert.equal(checkDoc.getText('content').toString(), baseline);
+  checkDoc.destroy();
+
+  server = await startTestServer(config);
+  const clientC = openProvider({ wsUrl: server.wsUrl, roomId });
+  try {
+    await waitFor(
+      () => clientC.synced && clientC.lastSaveStatus?.status === 'saved',
+      { label: 'client C loads last valid snapshot after restart' }
+    );
+    assert.equal(clientC.doc.getText('content').toString(), baseline);
+
+    // Trigger over-limit again, then trim back down and confirm saving recovers.
+    for (let i = 0; i < 16; i += 1) {
+      clientC.doc.getText('content').insert(clientC.doc.getText('content').length, chunk);
+    }
+    await waitFor(
+      () => clientC.lastSaveStatus?.status === 'error',
+      { label: 'client C hits room-size-limit' }
+    );
+
+    const textC = clientC.doc.getText('content');
+    textC.delete(baseline.length, textC.length - baseline.length);
+    await waitFor(
+      () => clientC.lastSaveStatus?.status === 'saved',
+      { label: 'client C recovers to saved status after trimming' }
     );
   } finally {
     clientC.destroy();
