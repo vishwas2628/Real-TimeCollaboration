@@ -7,7 +7,13 @@ export function StatusPill({ status, isSynced, saveStatus = 'saved', saveReason 
   if (status === 'connected' && isSynced) {
     if (saveStatus === 'error') {
       variant = 'offline';
-      label = saveReason === 'room-size-limit' ? 'Not saved · Too large' : 'Not saved';
+      if (saveReason === 'room-size-limit') {
+        label = 'Not saved · Too large';
+      } else if (saveReason === 'room-expired') {
+        label = 'Not saved · Expired';
+      } else {
+        label = 'Not saved';
+      }
     } else if (saveStatus === 'saving') {
       variant = 'syncing';
       label = 'Saving…';

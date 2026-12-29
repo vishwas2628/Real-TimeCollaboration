@@ -61,6 +61,7 @@ export function loadConfig(env = process.env) {
   }
 
   const maxRoomBytes = parsePositiveInt(env.MAX_ROOM_BYTES, 2 * 1024 * 1024, 'MAX_ROOM_BYTES');
+  const roomTtlSeconds = parsePositiveInt(env.ROOM_TTL_SECONDS, 6 * 60 * 60, 'ROOM_TTL_SECONDS');
   const hocuspocusDebounceMs = parsePositiveInt(env.HOCUSPOCUS_DEBOUNCE_MS, 250, 'HOCUSPOCUS_DEBOUNCE_MS');
   const hocuspocusMaxDebounceMs = parsePositiveInt(
     env.HOCUSPOCUS_MAX_DEBOUNCE_MS,
@@ -81,6 +82,7 @@ export function loadConfig(env = process.env) {
     distDir,
     allowedOrigins: Array.from(allowedOrigins),
     maxRoomBytes,
+    roomTtlSeconds,
     hocuspocusDebounceMs,
     hocuspocusMaxDebounceMs,
     createRoomRateLimit,

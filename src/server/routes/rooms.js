@@ -1,7 +1,7 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import * as Y from 'yjs';
-import Room from '../models/Room.js';
+import Room, { computeRoomExpiresAt, isRoomExpired } from '../models/Room.js';
 import {
   buildRoomUrl,
   generateRoomId,
@@ -18,6 +18,7 @@ function serializeRoom(room, publicBaseUrl, maxRoomBytes) {
     title: room.title,
     url: buildRoomUrl(room.roomId, publicBaseUrl),
     maxRoomBytes,
+    expiresAt: room.expiresAt || null,
     createdAt: room.createdAt,
     updatedAt: room.updatedAt,
   };
@@ -36,7 +37,12 @@ export function createInitialYjsState(initialTitle = '') {
   }
 }
 
-export function createRoomsRouter({ publicBaseUrl, createRoomRateLimit = 30, maxRoomBytes }) {
+export function createRoomsRouter({
+  publicBaseUrl,
+  createRoomRateLimit = 30,
+  maxRoomBytes,
+  roomTtlSeconds = 6 * 60 * 60,
+}) {
   const router = express.Router();
 
   // Never cache bearer-capability room metadata responses.
@@ -79,6 +85,7 @@ export function createRoomsRouter({ publicBaseUrl, createRoomRateLimit = 30, max
             title: storedTitle,
             yjsState,
             byteSize: yjsState.byteLength,
+            expiresAt: computeRoomExpiresAt(roomTtlSeconds),
           });
           break;
         } catch (error) {
@@ -106,10 +113,10 @@ export function createRoomsRouter({ publicBaseUrl, createRoomRateLimit = 30, max
 
       const room = await Room.findOne(
         { roomId },
-        { roomId: 1, title: 1, createdAt: 1, updatedAt: 1 }
+        { roomId: 1, title: 1, expiresAt: 1, createdAt: 1, updatedAt: 1 }
       ).lean();
 
-      if (!room) {
+      if (!room || isRoomExpired(room)) {
         return res.status(404).json({ error: 'Room not found.' });
       }
 

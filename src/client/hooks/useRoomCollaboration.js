@@ -127,6 +127,7 @@ export function useRoomCollaboration(roomId, { onRemoteContentDelta } = {}) {
                   maxRoomBytes: typeof message.maxRoomBytes === 'number' ? message.maxRoomBytes : null,
                   savedBytes: typeof message.savedBytes === 'number' ? message.savedBytes : null,
                   savedAt: message.savedAt || null,
+                  expiresAt: message.expiresAt || null,
                 });
               }
             } catch {

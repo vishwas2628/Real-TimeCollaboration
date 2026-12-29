@@ -427,3 +427,67 @@ test('Cumulative edits exceeding MAX_ROOM_BYTES report error status, protect las
     await server.close();
   }
 });
+
+test('Room TTL defaults to 6 hours, refreshes on edits, rejects expired rooms immediately, and can be disabled with 0', async () => {
+  // Default TTL is 6 hours (21600s)
+  const defaultServer = await startTestServer(createConfig());
+  try {
+    const beforeMs = Date.now();
+    const res = await fetch(`${defaultServer.baseUrl}/api/rooms`, { method: 'POST' });
+    assert.equal(res.status, 201);
+    const created = await res.json();
+    assert.ok(created.expiresAt, 'expiresAt must be set by default');
+    const ttlMs = new Date(created.expiresAt).getTime() - beforeMs;
+    assert.ok(ttlMs > 5.9 * 60 * 60 * 1000 && ttlMs <= 6.01 * 60 * 60 * 1000, `unexpected default TTL ms: ${ttlMs}`);
+  } finally {
+    await defaultServer.close();
+  }
+
+  // Disabled TTL (0) leaves expiresAt null
+  const noExpiryServer = await startTestServer(createConfig({ ROOM_TTL_SECONDS: '0' }));
+  try {
+    const res = await fetch(`${noExpiryServer.baseUrl}/api/rooms`, { method: 'POST' });
+    assert.equal(res.status, 201);
+    const created = await res.json();
+    assert.equal(created.expiresAt, null);
+  } finally {
+    await noExpiryServer.close();
+  }
+
+  // Short TTL (1s): verify refresh on edit + immediate 404/WS rejection after expiry
+  const shortServer = await startTestServer(createConfig({ ROOM_TTL_SECONDS: '1' }));
+  try {
+    const createRes = await fetch(`${shortServer.baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Expiring Room' }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    const firstExpiresAt = new Date(created.expiresAt).getTime();
+
+    // Edit shortly after creation and verify expiresAt moves forward
+    const client = openProvider({ wsUrl: shortServer.wsUrl, roomId: created.roomId });
+    await waitFor(() => client.synced && client.lastSaveStatus?.status === 'saved', { label: 'initial sync' });
+    await new Promise((r) => setTimeout(r, 250));
+    client.doc.getText('content').insert(0, 'Keep alive');
+    await waitFor(
+      () => client.lastSaveStatus?.expiresAt && new Date(client.lastSaveStatus.expiresAt).getTime() > firstExpiresAt,
+      { label: 'expiresAt refreshed on save' }
+    );
+    client.destroy();
+
+    // Wait past expiry; HTTP and WS must reject immediately even before MongoDB's 60s TTL sweep
+    await new Promise((r) => setTimeout(r, 1200));
+
+    const getRes = await fetch(`${shortServer.baseUrl}/api/rooms/${created.roomId}`);
+    assert.equal(getRes.status, 404);
+
+    const expiredClient = openProvider({ wsUrl: shortServer.wsUrl, roomId: created.roomId });
+    await waitFor(() => expiredClient.authFailedReason !== null, { label: 'expired room WS rejection' });
+    assert.equal(expiredClient.authFailedReason, 'room-not-found');
+    expiredClient.destroy();
+  } finally {
+    await shortServer.close();
+  }
+});

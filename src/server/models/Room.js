@@ -31,6 +31,10 @@ const roomSchema = new Schema(
       default: 0,
       min: 0,
     },
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     collection: 'rooms',
@@ -38,5 +42,28 @@ const roomSchema = new Schema(
     versionKey: false,
   }
 );
+
+// MongoDB background TTL cleanup for rooms with an expiration timestamp.
+roomSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+export function computeRoomExpiresAt(ttlSeconds, now = Date.now()) {
+  if (!ttlSeconds || ttlSeconds <= 0) return null;
+  return new Date(now + ttlSeconds * 1000);
+}
+
+export function activeRoomFilter(roomId, now = new Date()) {
+  return {
+    roomId,
+    $or: [
+      { expiresAt: { $exists: false } },
+      { expiresAt: null },
+      { expiresAt: { $gt: now } },
+    ],
+  };
+}
+
+export function isRoomExpired(room, now = Date.now()) {
+  return Boolean(room?.expiresAt && new Date(room.expiresAt).getTime() <= now);
+}
 
 export default model('Room', roomSchema);

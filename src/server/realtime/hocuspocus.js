@@ -1,7 +1,7 @@
 import { Hocuspocus } from '@hocuspocus/server';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
-import Room from '../models/Room.js';
+import Room, { activeRoomFilter, computeRoomExpiresAt } from '../models/Room.js';
 import { isValidRoomId, sanitizeRoomTitle } from '../lib/roomId.js';
 
 function createAuthError(message, reason) {
@@ -120,7 +120,7 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
         throw createAuthError('Room token mismatch.', 'room-token-mismatch');
       }
 
-      const exists = await Room.exists({ roomId: documentName });
+      const exists = await Room.exists(activeRoomFilter(documentName));
       if (!exists) {
         throw createAuthError('Room not found.', 'room-not-found');
       }
@@ -133,7 +133,7 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
         throw createAuthError('Invalid room ID format.', 'invalid-room-id');
       }
 
-      const room = await Room.findOne({ roomId: documentName }, { yjsState: 1, updatedAt: 1 });
+      const room = await Room.findOne(activeRoomFilter(documentName), { yjsState: 1, updatedAt: 1, expiresAt: 1 });
       if (!room) {
         throw createAuthError('Room not found.', 'room-not-found');
       }
@@ -145,6 +145,7 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
       }
 
       const savedAt = room.updatedAt ? new Date(room.updatedAt).toISOString() : null;
+      const expiresAt = room.expiresAt ? new Date(room.expiresAt).toISOString() : null;
       if (loadedBytes > config.maxRoomBytes) {
         saveStatusByRoom.set(documentName, {
           status: 'error',
@@ -154,6 +155,7 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
           maxRoomBytes: config.maxRoomBytes,
           savedBytes: loadedBytes,
           savedAt,
+          expiresAt,
         });
       } else {
         saveStatusByRoom.set(documentName, {
@@ -164,6 +166,7 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
           maxRoomBytes: config.maxRoomBytes,
           savedBytes: loadedBytes,
           savedAt,
+          expiresAt,
         });
       }
     },
@@ -221,19 +224,37 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
       }
 
       const title = sanitizeRoomTitle(document.getText('title').toString());
+      const nextExpiresAt = computeRoomExpiresAt(config.roomTtlSeconds);
       try {
-        await Room.updateOne(
-          { roomId: documentName },
+        const result = await Room.updateOne(
+          activeRoomFilter(documentName),
           {
             $set: {
               yjsState: state,
               title,
               byteSize: state.byteLength,
+              expiresAt: nextExpiresAt,
             },
           },
           { upsert: false }
         );
+        if (result.matchedCount === 0) {
+          setAndBroadcastSaveStatus(documentName, document, {
+            status: 'error',
+            reason: 'room-expired',
+            message: 'This room has expired after inactivity. Latest changes are NOT saved — download a .txt copy to keep your work.',
+            currentBytes: state.byteLength,
+            maxRoomBytes: config.maxRoomBytes,
+            savedBytes: previous?.savedBytes ?? 0,
+            savedAt: previous?.savedAt ?? null,
+            expiresAt: previous?.expiresAt ?? null,
+          });
+          throw createAuthError('Room has expired or no longer exists.', 'room-not-found');
+        }
       } catch (error) {
+        if (error?.reason === 'room-not-found') {
+          throw error;
+        }
         setAndBroadcastSaveStatus(documentName, document, {
           status: 'error',
           reason: 'storage-error',
@@ -242,6 +263,7 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
           maxRoomBytes: config.maxRoomBytes,
           savedBytes: previous?.savedBytes ?? 0,
           savedAt: previous?.savedAt ?? null,
+          expiresAt: previous?.expiresAt ?? null,
         });
         throw error;
       }
@@ -254,6 +276,7 @@ export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = tr
         maxRoomBytes: config.maxRoomBytes,
         savedBytes: state.byteLength,
         savedAt: new Date().toISOString(),
+        expiresAt: nextExpiresAt ? nextExpiresAt.toISOString() : null,
       });
     },
 

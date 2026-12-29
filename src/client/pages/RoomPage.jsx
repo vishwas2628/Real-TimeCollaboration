@@ -103,6 +103,19 @@ export function RoomPage() {
   );
 
   const stats = useMemo(() => formatTextStats(content), [content]);
+  const activeExpiresAt = saveInfo?.expiresAt || roomMeta?.expiresAt || null;
+  const expiryHint = useMemo(() => {
+    if (!activeExpiresAt) return null;
+    const msLeft = new Date(activeExpiresAt).getTime() - Date.now();
+    if (!Number.isFinite(msLeft)) return null;
+    if (msLeft <= 0) return 'Expired';
+    const minutesLeft = Math.ceil(msLeft / 60000);
+    if (minutesLeft >= 60) {
+      const hours = Math.round((minutesLeft / 60) * 10) / 10;
+      return `Expires in ${hours}h if inactive`;
+    }
+    return `Expires in ${minutesLeft}m if inactive`;
+  }, [activeExpiresAt]);
 
   const handleCopyUrl = async () => {
     setCopyError('');
@@ -328,6 +341,12 @@ export function RoomPage() {
           <span>{stats.words} {stats.words === 1 ? 'word' : 'words'}</span>
           <span className="sep">·</span>
           <span>{stats.chars} chars</span>
+          {expiryHint && (
+            <>
+              <span className="sep">·</span>
+              <span title={`Expires at ${new Date(activeExpiresAt).toLocaleString()}`}>{expiryHint}</span>
+            </>
+          )}
         </div>
 
         <div className="editor-statusbar__group">

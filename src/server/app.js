@@ -76,6 +76,7 @@ function attachApiMiddleware(app, config, { useVite }) {
       publicBaseUrl: config.publicBaseUrl,
       createRoomRateLimit: config.createRoomRateLimit,
       maxRoomBytes: config.maxRoomBytes,
+      roomTtlSeconds: config.roomTtlSeconds,
     })
   );
 

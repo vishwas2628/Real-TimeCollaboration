@@ -7,7 +7,7 @@ Collab Rooms is a simple, anonymous real-time plain-text editor. Create a room, 
 - **No signup required** — Open the app and start writing immediately with an auto-generated display name you can change anytime.
 - **Easy, private link sharing** — Every room gets a long, hard-to-guess link. Rooms are not listed publicly, and opening an unknown link will never create a new room. Treat each link like a password.
 - **Simultaneous edits that merge** — Multiple people can type at the same time in the same room without overwriting each other's work.
-- **Saved room content** — Notes are saved automatically to MongoDB, so your text stays intact even if everyone closes their tab or the server restarts.
+- **Saved room content** — Notes are saved automatically to MongoDB and stay intact if everyone closes their tab or the server restarts. Inactive rooms expire after 6 hours (configurable with `ROOM_TTL_SECONDS`).
 - **Focused dark editor** — Includes a shared room title, live connection status, active collaborator count, line-wrap toggle, and one-click `.txt` download.
 
 ## Prerequisites
