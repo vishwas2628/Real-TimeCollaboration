@@ -8,15 +8,18 @@ async function main() {
   await connectDB(config.mongoUri, config.mongoDbName);
   console.log('MongoDB connected.');
 
-  const { httpServer, close } = createRealtimeHttpServer(config);
+  const { httpServer, mode, close } = await createRealtimeHttpServer(config);
 
   httpServer.listen(config.port, config.host, () => {
-    console.log(`Collab Rooms backend listening on http://${config.host}:${config.port}`);
+    const displayHost = config.host === '0.0.0.0' ? 'localhost' : config.host;
+    console.log(
+      `Collab Rooms (${mode}) listening on http://${displayHost}:${config.port} (API, UI, and /ws)`
+    );
     if (config.publicBaseUrl) {
       console.log(`Public base URL: ${config.publicBaseUrl}`);
     }
     if (config.allowedOrigins.length > 0) {
-      console.log(`Allowed origins: ${config.allowedOrigins.join(', ')}`);
+      console.log(`Allowed extra origins: ${config.allowedOrigins.join(', ')}`);
     }
   });
 

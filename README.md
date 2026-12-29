@@ -1,28 +1,58 @@
 # Collab Rooms
 
-Anonymous, link-based real-time plain-text collaboration. Anyone with the same generated room URL can open the room from any browser or device, edit simultaneously, and see each other's changes in real time. No login or account is required.
+Anonymous, link-based real-time plain-text collaboration in a **single consolidated Node.js project**. Anyone with the same generated room URL can open the room from any browser or device, edit simultaneously, and see each other's changes in real time. No login or account is required.
 
-> **Public access note:** Local development works on your machine or LAN. To let people collaborate from anywhere on the internet, deploy this app behind **HTTPS / WSS** with a **public hostname** and configure `PUBLIC_BASE_URL` and `CORS_ORIGINS`.
+> **Public access note:** Local development works on your machine or LAN. To let people collaborate from anywhere on the internet, deploy this app behind **HTTPS / WSS** with a **public hostname** and configure `PUBLIC_BASE_URL`.
 
-## Architecture
+## Project Structure
 
-- **Frontend (`frontend/`)**: React 19 + Vite 8 + React Router 7 with a responsive dark editor theme and zero external CDN dependencies.
+```
+.
+├── package.json              # Single manifest & scripts
+├── package-lock.json         # Single lockfile
+├── .env.example              # Single environment configuration template
+├── vite.config.js            # Vite 8 & Vitest configuration
+├── src/
+│   ├── client/               # React 19 + dark editor UI (built to dist/)
+│   │   ├── index.html
+│   │   ├── public/favicon.svg
+│   │   ├── components/
+│   │   ├── hooks/
+│   │   ├── lib/
+│   │   ├── pages/
+│   │   └── styles/theme.css
+│   └── server/               # Express 5 + Hocuspocus/Yjs + MongoDB server
+│       ├── app.js            # Single-port server (Vite middleware in dev, dist/ in prod)
+│       ├── server.js
+│       ├── config/
+│       ├── lib/
+│       ├── models/Room.js
+│       ├── realtime/hocuspocus.js
+│       └── routes/rooms.js
+└── tests/
+    ├── client/               # Vitest unit & component tests
+    └── server/               # Node test runner unit, integration, and single-port tests
+```
+
+## How Single-Port Architecture Works
+
+- **Development (`npm run dev`)**: Express mounts Vite middleware (with HMR on `/__vite_hmr`) alongside `/api` routes and Hocuspocus `/ws` on **one origin and one port** (default `http://localhost:5000`). No separate frontend server or dev proxy is needed. `nodemon` watches only `src/server` so client edits hot-reload without restarting MongoDB or WebSockets.
+- **Production (`npm run build && npm start`)**: Vite builds the React bundle into `dist/`, and the same Express server serves `dist/` (with SPA fallback for `/room/:roomId`), `/api`, and `/ws` with production CSP headers enabled.
 - **Realtime collaboration**: [Yjs](https://yjs.dev/) CRDT shared text (`Y.Text('content')` and `Y.Text('title')`) synced over WebSockets (`/ws`) via [Hocuspocus](https://tiptap.dev/docs/hocuspocus/getting-started) (`@hocuspocus/server` & `@hocuspocus/provider`).
   - Plain-text `<textarea>` edits apply minimal character-level splice diffs inside Yjs transactions instead of replacing the entire document (no last-write-wins clobbering).
-  - Remote edits transform the local selection/caret position so typing together stays smooth.
-  - Presence and connection state are shared via Yjs Awareness with anonymous auto-generated display names (editable per browser tab, no accounts).
-- **Backend (`backend/`)**: Node.js + Express 5 HTTP API + Hocuspocus attached to the same HTTP server on `/ws`.
-- **Database**: **MongoDB / Mongoose** only. Binary Yjs state (`Y.encodeStateAsUpdate(doc)`) is stored in MongoDB as a `Buffer` (`rooms` collection) so content survives closed tabs and backend restarts.
+  - Remote edits transform local caret/selection offsets.
+  - Presence and connection state use Yjs Awareness with anonymous auto-generated display names (editable per browser tab, no accounts).
+- **Database**: **MongoDB / Mongoose** only. Binary Yjs state (`Y.encodeStateAsUpdate(doc)`) is stored in MongoDB as a `Buffer` (`rooms` collection) so content survives closed tabs and server restarts.
 
 ## Security Model (Bearer Capability Links)
 
-- **No authentication / no user accounts**: Login, signup, user model, JWT, bcrypt, validator, and legacy `/api/auth` / `/api/documents` / Socket.IO endpoints have been completely removed.
+- **No authentication / no accounts**: Login, signup, user model, JWT, bcrypt, validator, and legacy `/api/auth` / `/api/documents` / Socket.IO endpoints are completely removed.
 - **No room listing**: There is no `GET /api/rooms` endpoint. Rooms cannot be enumerated.
-- **Unguessable IDs**: Room IDs are 24 cryptographically random bytes encoded as base64url (32 characters, 192 bits of entropy).
-- **Explicit creation only**: Only `POST /api/rooms` creates a room. Visiting `GET /api/rooms/:roomId` or connecting to `/ws` with an unknown room ID returns `404` / permission denied and **never** creates a room.
+- **Unguessable IDs**: 24 cryptographically random bytes encoded as base64url (32 characters, 192 bits of entropy).
+- **Explicit creation only**: Only `POST /api/rooms` creates a room. `GET /api/rooms/:roomId` or connecting to `/ws` with an unknown room ID returns `404` / permission denied and **never** creates a room.
 - **Validation on every path**: Room ID format and existence are verified on HTTP routes, Hocuspocus `onAuthenticate`, and `onLoadDocument`. `onStoreDocument` updates with `{ upsert: false }`.
-- **Referrer privacy & headers**: Helmet sets `Referrer-Policy: no-referrer` (also set in `index.html`) and room API responses set `Cache-Control: no-store` to reduce secret URL leakage.
-- **Origin enforcement & rate limiting**: CORS and WebSocket `Origin` checks restrict cross-origin access to configured origins (plus same-origin reverse-proxy hosts), and `POST /api/rooms` is rate-limited.
+- **Same-origin & secret isolation**: Browser requests use same-origin `/api` and `/ws`. Only `VITE_*` variables are exposed to Vite client builds; `MONGO_URI` and server config never enter `dist/`.
+- **Headers & rate limiting**: Helmet sets `Referrer-Policy: no-referrer` (also set in `index.html`), room API responses set `Cache-Control: no-store`, production enables strict CSP, WebSocket `Origin` checks block unauthorized cross-origin upgrades, and `POST /api/rooms` is rate-limited.
 
 Anyone who obtains a room URL can read and edit that room, so treat room links like passwords.
 
@@ -31,11 +61,11 @@ Anyone who obtains a room URL can read and edit that room, so treat room links l
 - **Node.js**: Active LTS (`>=22.12.0`; `.nvmrc` pins `24`)
 - **MongoDB**: Local MongoDB 7+/8+, Docker MongoDB, or MongoDB Atlas
 
-## Local Setup
+## Setup & Commands (from repo root)
 
 ### 1. Start MongoDB
 
-Option A — **Docker** (quickest for local development):
+Option A — **Docker**:
 
 ```bash
 docker run -d --name collab-mongo -p 27017:27017 -v collab-mongo-data:/data/db mongo:7
@@ -43,62 +73,60 @@ docker run -d --name collab-mongo -p 27017:27017 -v collab-mongo-data:/data/db m
 
 Option B — **Local MongoDB service**: install MongoDB Community Edition and start `mongod` on `127.0.0.1:27017`.
 
-Option C — **MongoDB Atlas**: create a free cluster, copy its connection string (including database name), and set `MONGO_URI` in `backend/.env`.
+Option C — **MongoDB Atlas**: create a cluster and put its connection string in `MONGO_URI` inside `.env`.
 
-### 2. Configure environment files
-
-Copy the example files (never commit real `.env` files or credentials):
+### 2. Configure `.env`
 
 ```bash
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
+cp .env.example .env
 ```
 
-Key backend variables (`backend/.env`):
+Never commit `.env` or live credentials. Key variables:
 
 | Variable | Description | Default |
 | --- | --- | --- |
 | `MONGO_URI` | MongoDB connection string (required) | — |
 | `MONGO_DB_NAME` | Optional database name override | from URI |
-| `PORT` | HTTP & WebSocket listen port | `5000` |
+| `PORT` | Single HTTP & WebSocket listen port | `5000` |
 | `HOST` | Interface to bind | `0.0.0.0` |
-| `PUBLIC_BASE_URL` | Canonical public origin for generated URLs | `http://localhost:5173` (example) |
-| `CORS_ORIGINS` | Comma-separated allowed browser origins | `http://localhost:5173,http://127.0.0.1:5173` |
+| `NODE_ENV` | `development` or `production` | `development` |
+| `PUBLIC_BASE_URL` | Optional canonical public origin for generated room URLs | current browser origin |
+| `VITE_PUBLIC_BASE_URL` | Optional client-side share URL origin override (build-time) | current browser origin |
+| `CORS_ORIGINS` | Optional extra allowed browser origins (comma-separated) | same-origin |
 | `TRUST_PROXY` | Set `true` behind Nginx/Caddy/Cloudflare | `false` |
 | `MAX_ROOM_BYTES` | Maximum stored Yjs binary size per room | `2097152` (2 MiB) |
 | `HOCUSPOCUS_DEBOUNCE_MS` | Delay before persisting edits to MongoDB | `250` |
 | `HOCUSPOCUS_MAX_DEBOUNCE_MS` | Maximum delay during continuous typing | `1200` |
 | `CREATE_ROOM_RATE_LIMIT` | Max `POST /api/rooms` requests per IP/min | `30` |
-| `STATIC_DIR` | Optional path to `frontend/dist` for single-origin serving | unset |
 
-Key frontend variables (`frontend/.env`):
-
-- `VITE_PUBLIC_BASE_URL`: optional override for copyable share URLs (defaults to `window.location.origin`).
-- `VITE_API_BASE_URL`: optional API origin (defaults to same-origin `/api`).
-- `VITE_WS_URL`: optional WebSocket URL (defaults to `ws(s)://<current-host>/ws`).
-- `VITE_DEV_PROXY_TARGET`: Vite dev-only proxy target for `/api` and `/ws` (default `http://127.0.0.1:5000`).
-
-No `localhost` URLs are hardcoded in browser source code.
-
-### 3. Install and run
-
-Terminal 1 — Backend:
+### 3. Install & run
 
 ```bash
-cd backend
-npm install
-npm run dev   # or npm start
-```
-
-Terminal 2 — Frontend:
-
-```bash
-cd frontend
 npm install
 npm run dev
 ```
 
-Open the URL printed by Vite (typically `http://localhost:5173`), click **New room**, and open the generated `/room/<id>` URL in a second browser tab or window to edit simultaneously.
+Open `http://localhost:5000`, click **New room**, and open the generated `/room/<id>` URL in a second browser tab or device to collaborate simultaneously.
+
+### 4. Production build & start
+
+```bash
+npm run build
+npm start
+```
+
+### 5. Run tests
+
+```bash
+# Run both server tests (requires reachable MongoDB) and client Vitest tests
+npm test
+
+# Or individually:
+npm run test:server
+npm run test:client
+```
+
+> Note: Run `npm run build` before `npm run test:server` so the production single-port test can verify the real `dist/` output.
 
 ## API Endpoints
 
@@ -109,33 +137,14 @@ Open the URL printed by Vite (typically `http://localhost:5173`), click **New ro
 | `GET` | `/api/rooms/:roomId` | Returns room metadata if it exists; `400` invalid format; `404` unknown (never creates) |
 | `WS` | `/ws` | Hocuspocus / Yjs sync endpoint (validates `documentName` format and existence in MongoDB) |
 
-## Building & Testing
-
-```bash
-# Frontend production build
-cd frontend && npm run build
-
-# Frontend unit & component tests (Vitest)
-cd frontend && npm test
-
-# Backend tests (requires reachable MongoDB via MONGO_URI or defaults to mongodb://127.0.0.1:27017)
-cd backend && npm test
-```
-
 ## Public Deployment Checklist
 
-To make rooms genuinely accessible from any device/network:
-
-1. Provision a public domain name and a host/container platform (e.g., Fly.io, Render, Railway, VPS + Caddy/Nginx).
-2. Configure **HTTPS** and **WebSocket (`wss://`)** termination at your reverse proxy or platform edge.
-3. Build `frontend/` (`npm run build`) and either:
-   - Serve `frontend/dist` from the backend by setting `STATIC_DIR=../frontend/dist`, **or**
-   - Host `frontend/dist` separately and proxy `/api` and `/ws` (or set `VITE_API_BASE_URL` / `VITE_WS_URL`).
+1. Provision a public domain name and host/container platform (e.g., Fly.io, Render, Railway, VPS + Caddy/Nginx).
+2. Configure **HTTPS** and **WebSocket (`wss://`)** termination with upgrade headers (`Upgrade`, `Connection`) enabled.
+3. Run `npm install && npm run build`, then start with `npm start`.
 4. Set production environment variables:
    - `NODE_ENV=production`
    - `MONGO_URI` (managed MongoDB / Atlas with TLS & auth)
    - `PUBLIC_BASE_URL=https://your-domain.example`
-   - `CORS_ORIGINS=https://your-domain.example`
    - `TRUST_PROXY=true` (when behind a reverse proxy)
 5. Never commit `.env` files, database credentials, or live tokens.
-6. Note that HTTP-to-HTTPS redirect and reverse-proxy WebSocket upgrade headers (`Upgrade`, `Connection`) must be enabled.

@@ -1,0 +1,44 @@
+{
+  "name": "collab-rooms",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Anonymous link-based real-time plain-text collaboration (single-project Express 5, Vite, React 19, Hocuspocus/Yjs, MongoDB)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "nodemon --watch src/server --ext js,mjs,json src/server/server.js",
+    "build": "vite build",
+    "start": "NODE_ENV=production node src/server/server.js",
+    "test": "npm run test:server && npm run test:client",
+    "test:server": "node --test tests/server/*.test.js",
+    "test:client": "vitest run"
+  },
+  "dependencies": {
+    "@hocuspocus/provider": "^4.11.0",
+    "@hocuspocus/server": "^4.11.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "lucide-react": "^1.96.0",
+    "mongoose": "^9.13.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8",
+    "ws": "^8.23.4",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@vitejs/plugin-react": "^6.4.0",
+    "jsdom": "^28.1.0",
+    "nodemon": "^3.1.15",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

@@ -79,7 +79,7 @@ function rejectUpgrade(socket, statusCode, message) {
   socket.destroy();
 }
 
-export function attachRealtimeServer(httpServer, config) {
+export function attachRealtimeServer(httpServer, config, { rejectOtherPaths = true } = {}) {
   const wsPath = '/ws';
   const maxPayload = Math.max(config.maxRoomBytes + 64 * 1024, 1024 * 1024);
 
@@ -174,7 +174,10 @@ export function attachRealtimeServer(httpServer, config) {
     }
 
     if (requestUrl.pathname !== wsPath) {
-      rejectUpgrade(socket, 404, 'Not Found');
+      // In development, leave non-/ws upgrades (e.g. Vite HMR on /__vite_hmr) for Vite's listener.
+      if (rejectOtherPaths) {
+        rejectUpgrade(socket, 404, 'Not Found');
+      }
       return;
     }
 

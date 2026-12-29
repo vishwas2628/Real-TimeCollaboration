@@ -4,7 +4,7 @@ import {
   applyTextDiffToYText,
   computeTextDiff,
   transformSelection,
-} from '../lib/yTextDiff.js';
+} from '../../src/client/lib/yTextDiff.js';
 
 describe('computeTextDiff', () => {
   it('returns null for identical strings', () => {

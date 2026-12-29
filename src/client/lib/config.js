@@ -3,13 +3,10 @@ function stripTrailingSlash(value) {
 }
 
 export function getApiBaseUrl() {
-  return stripTrailingSlash(import.meta.env.VITE_API_BASE_URL || '');
+  return '';
 }
 
 export function getWebSocketUrl() {
-  const configured = stripTrailingSlash(import.meta.env.VITE_WS_URL || '');
-  if (configured) return configured;
-
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
 }
@@ -20,10 +17,12 @@ export function getPublicBaseUrl() {
 }
 
 export function buildShareableRoomUrl(roomId, serverUrl) {
-  if (serverUrl && !import.meta.env.VITE_PUBLIC_BASE_URL) {
-    // Prefer configured frontend public origin; otherwise use the current browser origin
-    // so reverse-proxy / preview / LAN access links match what the user is actually visiting.
-    return `${window.location.origin}/room/${roomId}`;
+  const explicitClientOrigin = stripTrailingSlash(import.meta.env.VITE_PUBLIC_BASE_URL || '');
+  if (explicitClientOrigin) {
+    return `${explicitClientOrigin}/room/${roomId}`;
   }
-  return `${getPublicBaseUrl()}/room/${roomId}`;
+  if (serverUrl) {
+    return serverUrl;
+  }
+  return `${window.location.origin}/room/${roomId}`;
 }

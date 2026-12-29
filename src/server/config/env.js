@@ -1,3 +1,10 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = path.resolve(__dirname, '../../..');
+export const DEFAULT_DIST_DIR = path.join(REPO_ROOT, 'dist');
+
 function normalizeBaseUrl(rawValue, name) {
   if (!rawValue || !rawValue.trim()) return null;
   const trimmed = rawValue.trim().replace(/\/+$/, '');
@@ -38,6 +45,7 @@ export function loadConfig(env = process.env) {
   const mongoUri = (env.MONGO_URI || '').trim();
   const mongoDbName = (env.MONGO_DB_NAME || '').trim() || undefined;
   const publicBaseUrl = normalizeBaseUrl(env.PUBLIC_BASE_URL, 'PUBLIC_BASE_URL');
+  const distDir = env.STATIC_DIR ? path.resolve(env.STATIC_DIR) : DEFAULT_DIST_DIR;
 
   const allowedOrigins = new Set(parseOriginList(env.CORS_ORIGINS));
   if (publicBaseUrl) {
@@ -47,9 +55,9 @@ export function loadConfig(env = process.env) {
       // Already validated above.
     }
   }
-  if (!isProduction && allowedOrigins.size === 0) {
-    allowedOrigins.add('http://localhost:5173');
-    allowedOrigins.add('http://127.0.0.1:5173');
+  if (!isProduction && allowedOrigins.size === 0 && port > 0) {
+    allowedOrigins.add(`http://localhost:${port}`);
+    allowedOrigins.add(`http://127.0.0.1:${port}`);
   }
 
   const maxRoomBytes = parsePositiveInt(env.MAX_ROOM_BYTES, 2 * 1024 * 1024, 'MAX_ROOM_BYTES');
@@ -70,6 +78,7 @@ export function loadConfig(env = process.env) {
     mongoUri,
     mongoDbName,
     publicBaseUrl,
+    distDir,
     allowedOrigins: Array.from(allowedOrigins),
     maxRoomBytes,
     hocuspocusDebounceMs,

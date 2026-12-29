@@ -4,11 +4,11 @@ import crypto from 'node:crypto';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { WebSocket } from 'ws';
 import * as Y from 'yjs';
-import { connectDB, disconnectDB } from '../config/db.js';
-import { loadConfig } from '../config/env.js';
-import { createRealtimeHttpServer } from '../app.js';
-import { generateRoomId } from '../lib/roomId.js';
-import Room from '../models/Room.js';
+import { connectDB, disconnectDB } from '../../src/server/config/db.js';
+import { loadConfig } from '../../src/server/config/env.js';
+import { createRealtimeHttpServer } from '../../src/server/app.js';
+import { generateRoomId } from '../../src/server/lib/roomId.js';
+import Room from '../../src/server/models/Room.js';
 
 const BASE_MONGO_URI = process.env.TEST_MONGO_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
 const TEST_DB_NAME = `collab_rooms_test_${crypto.randomBytes(6).toString('hex')}`;
@@ -30,7 +30,7 @@ function createConfig(overrides = {}) {
 }
 
 async function startTestServer(config) {
-  const instance = createRealtimeHttpServer(config);
+  const instance = await createRealtimeHttpServer(config, { mode: 'api-only' });
   await new Promise((resolve) => instance.httpServer.listen(0, '127.0.0.1', resolve));
   const address = instance.httpServer.address();
   const baseUrl = `http://127.0.0.1:${address.port}`;

@@ -8,7 +8,7 @@ import {
   MAX_ROOM_TITLE_LENGTH,
   ROOM_ID_LENGTH,
   sanitizeRoomTitle,
-} from '../lib/roomId.js';
+} from '../../src/server/lib/roomId.js';
 
 test('generateRoomId produces unique 32-char URL-safe cryptographically random IDs', () => {
   const seen = new Set();

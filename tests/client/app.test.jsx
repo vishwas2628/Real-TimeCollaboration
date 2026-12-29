@@ -2,7 +2,7 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { AppRoutes } from '../App.jsx';
+import { AppRoutes } from '../../src/client/App.jsx';
 
 describe('Collab Rooms anonymous routing and UI', () => {
   afterEach(() => {
