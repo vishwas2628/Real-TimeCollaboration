@@ -10,6 +10,7 @@ const testSetupFile = path.resolve(__dirname, 'tests/client/setup.js');
 
 export default defineConfig({
   root: clientRoot,
+  cacheDir: path.resolve(__dirname, 'node_modules/.vite'),
   envDir: __dirname,
   envPrefix: 'VITE_',
   plugins: [react()],
